@@ -32,7 +32,7 @@ export interface ShortcutConfig {
 export const DEFAULT_SHORTCUTS: ShortcutConfig = {
   pushToTalk: 'CommandOrControl+Shift+Space',
   toggleCompact: 'CommandOrControl+Shift+M',
-  captureNow: 'CommandOrControl+Shift+S',
+  captureNow: 'CommandOrControl+Alt+S',
 };
 
 /**

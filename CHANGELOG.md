@@ -5,6 +5,13 @@ All notable changes to **BotPrograCraft** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-01
+
+### Fixed
+- Added safe browser/preview fallback bridge (`fallbackBridge.ts`) so the HUD mounts cleanly outside Electron without crashing on `window.botprogracraft.getInitialState`.
+- Changed default `captureNow` global shortcut from `CommandOrControl+Shift+S` to `CommandOrControl+Alt+S` to avoid Windows/IDE shortcut conflicts.
+- Moved Mascot Style selector into the **Config** tab and scoped the missing `GEMINI_API_KEY` banner to `gemini-live` mode only, freeing vertical space for Chat and Challenges.
+
 ## [0.6.0] - 2026-11-24
 
 ### Added

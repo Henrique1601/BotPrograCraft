@@ -38,6 +38,7 @@ import {
   type MascotMood,
   type MascotStyle,
 } from './components/BotMascot';
+import { getDesktopBridge } from './fallbackBridge';
 
 type HudTab = 'chat' | 'challenge' | 'progress' | 'config';
 
@@ -255,18 +256,19 @@ export function App(): React.ReactElement {
       if (isPlayingRef.current) {
         stopPlayback();
       }
-      window.botprogracraft.sendAudioChunk(base64Pcm16, sampleRate);
+      getDesktopBridge().sendAudioChunk(base64Pcm16, sampleRate);
     },
   });
 
   const handleToggleVoice = useCallback(async () => {
+    const bridge = getDesktopBridge();
     if (aiProvider === 'ollama') {
       if (webSpeech.isListening) {
         webSpeech.stopListening();
       } else {
         webSpeech.startListening((spokenText, isFinal) => {
           if (isFinal) {
-            void window.botprogracraft.sendTextTurn(spokenText);
+            void bridge.sendTextTurn(spokenText);
           }
         });
       }
@@ -275,12 +277,12 @@ export function App(): React.ReactElement {
 
     if (audioCapture.isCapturing) {
       audioCapture.stopCapture();
-      await window.botprogracraft.stopLiveSession();
+      await bridge.stopLiveSession();
     } else {
       if (isPlayingRef.current) {
         stopPlayback();
       }
-      await window.botprogracraft.startLiveSession();
+      await bridge.startLiveSession();
       await audioCapture.startCapture();
     }
   }, [aiProvider, audioCapture, stopPlayback, webSpeech]);
@@ -289,9 +291,10 @@ export function App(): React.ReactElement {
   handleToggleVoiceRef.current = handleToggleVoice;
 
   const loadProgress = useCallback(async () => {
-    const getStats = window.botprogracraft?.getProgressStats;
-    const listAttempts = window.botprogracraft?.listRecentAttempts;
-    const listErrors = window.botprogracraft?.listRecurringErrors;
+    const bridge = getDesktopBridge();
+    const getStats = bridge.getProgressStats;
+    const listAttempts = bridge.listRecentAttempts;
+    const listErrors = bridge.listRecurringErrors;
 
     if (!getStats && !listAttempts) {
       setProgressAvailable(false);
@@ -337,7 +340,8 @@ export function App(): React.ReactElement {
 
   const refreshCaptureSources = useCallback(async () => {
     try {
-      const sources = await window.botprogracraft.listCaptureSources();
+      const bridge = getDesktopBridge();
+      const sources = await bridge.listCaptureSources();
       setCaptureSources(sources);
     } catch {
       // Ignore if screen sources are temporarily unavailable.
@@ -346,7 +350,8 @@ export function App(): React.ReactElement {
 
   const refreshOllamaHealth = useCallback(async () => {
     try {
-      const health = await window.botprogracraft.checkOllamaHealth();
+      const bridge = getDesktopBridge();
+      const health = await bridge.checkOllamaHealth();
       setOllamaHealth(health);
     } catch {
       setOllamaHealth({ available: false, models: [], error: 'Unreachable' });
@@ -355,8 +360,9 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     let mounted = true;
+    const bridge = getDesktopBridge();
 
-    void window.botprogracraft.getInitialState().then((snapshot) => {
+    void bridge.getInitialState().then((snapshot) => {
       if (!mounted) return;
       setIdeConnected(snapshot.ideConnected);
       setIdeContext(snapshot.ideContext);
@@ -369,8 +375,8 @@ export function App(): React.ReactElement {
       setAiProvider(snapshot.aiProvider);
     });
 
-    void window.botprogracraft
-      ?.getPreferences?.()
+    void bridge
+      .getPreferences?.()
       .then((prefs) => {
         if (!mounted || !prefs) return;
         setPreferences(prefs);
@@ -385,41 +391,41 @@ export function App(): React.ReactElement {
     void refreshOllamaHealth();
 
     const maybeUnsubs: Array<(() => void) | undefined> = [
-      window.botprogracraft.onIdeConnection(setIdeConnected),
-      window.botprogracraft.onIdeContext(setIdeContext),
-      window.botprogracraft.onLiveStatus((status, message) => {
+      bridge.onIdeConnection(setIdeConnected),
+      bridge.onIdeContext(setIdeContext),
+      bridge.onLiveStatus((status, message) => {
         setLiveStatus(status);
         setStatusMessage(message);
       }),
-      window.botprogracraft.onTranscript((entry) => {
+      bridge.onTranscript((entry) => {
         setTranscript((prev) => [...prev.slice(-99), entry]);
       }),
-      window.botprogracraft.onSpeakText((text) => {
+      bridge.onSpeakText((text) => {
         if (!isMutedRef.current) {
           speak(text);
         }
       }),
-      window.botprogracraft.onAudioOutput((dataBase64, mimeType) => {
+      bridge.onAudioOutput((dataBase64, mimeType) => {
         enqueueAudio(dataBase64, mimeType);
       }),
-      window.botprogracraft.onInterrupted(() => {
+      bridge.onInterrupted(() => {
         stopPlayback();
         stopSpeaking();
       }),
-      window.botprogracraft.onScreenFrame(setLatestFrame),
-      window.botprogracraft.onScreenFramePreview(setFramePreview),
-      window.botprogracraft.onPushToTalkToggle(() => {
+      bridge.onScreenFrame(setLatestFrame),
+      bridge.onScreenFramePreview(setFramePreview),
+      bridge.onPushToTalkToggle(() => {
         void handleToggleVoiceRef.current();
       }),
-      window.botprogracraft?.onPreferencesUpdated?.((prefs) => {
+      bridge.onPreferencesUpdated?.((prefs) => {
         setPreferences(prefs);
         setShortcutDraft(prefs.shortcuts);
         setMascotStyle(prefs.mascotStyle);
       }),
-      window.botprogracraft?.onToggleCompact?.(() => {
+      bridge.onToggleCompact?.(() => {
         setIsCompact((prev) => !prev);
       }),
-      window.botprogracraft?.onTutorModeUpdated?.((mode) => {
+      bridge.onTutorModeUpdated?.((mode) => {
         setTutorMode(mode);
       }),
     ];
@@ -453,18 +459,19 @@ export function App(): React.ReactElement {
 
   const handleModeChange = async (mode: TutorMode) => {
     setTutorMode(mode);
-    await window.botprogracraft.setTutorMode(mode);
+    await getDesktopBridge().setTutorMode(mode);
   };
 
   const handleToggleScreen = async () => {
+    const bridge = getDesktopBridge();
     const next = !screenShareEnabled;
     setScreenShareEnabled(next);
     if (next) {
       await refreshCaptureSources();
     }
-    await window.botprogracraft.setScreenShareEnabled(next);
+    await bridge.setScreenShareEnabled(next);
     if (next) {
-      const frame = await window.botprogracraft.captureScreenFrame();
+      const frame = await bridge.captureScreenFrame();
       if (frame) {
         setLatestFrame(frame);
       }
@@ -474,10 +481,11 @@ export function App(): React.ReactElement {
   };
 
   const handleSelectCaptureSource = async (sourceId: string) => {
+    const bridge = getDesktopBridge();
     setSelectedSourceId(sourceId);
-    await window.botprogracraft.setCaptureSource(sourceId || null);
+    await bridge.setCaptureSource(sourceId || null);
     if (screenShareEnabled) {
-      const frame = await window.botprogracraft.captureScreenFrame();
+      const frame = await bridge.captureScreenFrame();
       if (frame) {
         setLatestFrame(frame);
       }
@@ -489,7 +497,7 @@ export function App(): React.ReactElement {
     setChallengeError(null);
     setChallengeFeedback(null);
     try {
-      const challenge = await window.botprogracraft.generateLogicChallenge(
+      const challenge = await getDesktopBridge().generateLogicChallenge(
         challengeDifficulty,
         challengeTopic.trim() || undefined,
       );
@@ -509,7 +517,7 @@ export function App(): React.ReactElement {
     setEvaluatingLoading(true);
     setChallengeError(null);
     try {
-      const feedback = await window.botprogracraft.evaluateSolution(
+      const feedback = await getDesktopBridge().evaluateSolution(
         activeChallenge,
         solutionCode,
       );
@@ -541,7 +549,7 @@ export function App(): React.ReactElement {
         activeChallenge?.testCases && activeChallenge.testCases.length > 0
           ? activeChallenge.testCases
           : [{ input: '', expectedOutput: '' }];
-      const result = await window.botprogracraft.runExerciseCheck({
+      const result = await getDesktopBridge().runExerciseCheck({
         language,
         code: solutionCode,
         testCases,
@@ -559,7 +567,7 @@ export function App(): React.ReactElement {
   const handleInstallMcp = async () => {
     setMcpStatusMsg(null);
     try {
-      const res = await window.botprogracraft.installAntigravityMcp();
+      const res = await getDesktopBridge().installAntigravityMcp();
       setMcpStatusMsg(`MCP conectado em ${res.configPath}`);
     } catch (err) {
       setMcpStatusMsg(
@@ -571,7 +579,7 @@ export function App(): React.ReactElement {
   const handleExportReport = async () => {
     setReportStatusMsg(null);
     try {
-      const res = await window.botprogracraft.exportStudyReport();
+      const res = await getDesktopBridge().exportStudyReport();
       setReportStatusMsg(`Relatório salvo em ${res.savedPath}`);
     } catch (err) {
       setReportStatusMsg(
@@ -582,7 +590,7 @@ export function App(): React.ReactElement {
 
   const handleProviderChange = async (nextProvider: AiProviderType) => {
     setAiProvider(nextProvider);
-    await window.botprogracraft.setAiProvider(nextProvider);
+    await getDesktopBridge().setAiProvider(nextProvider);
     if (nextProvider === 'ollama') {
       void refreshOllamaHealth();
     }
@@ -594,7 +602,7 @@ export function App(): React.ReactElement {
     if (!trimmed) return;
     setInputText('');
     setActiveTab('chat');
-    await window.botprogracraft.sendTextTurn(trimmed);
+    await getDesktopBridge().sendTextTurn(trimmed);
   };
 
   const applyPreferencePatch = useCallback(
@@ -606,11 +614,12 @@ export function App(): React.ReactElement {
           ? { ...prev.shortcuts, ...patch.shortcuts }
           : prev.shortcuts,
       }));
-      if (!window.botprogracraft?.updatePreferences) {
+      const bridge = getDesktopBridge();
+      if (!bridge.updatePreferences) {
         return;
       }
       try {
-        const res = await window.botprogracraft.updatePreferences(patch);
+        const res = await bridge.updatePreferences(patch);
         if (res && typeof res === 'object') {
           if ('preferences' in res && res.preferences) {
             setPreferences(res.preferences);
@@ -704,7 +713,7 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     if (!isCompact) {
-      void window.botprogracraft?.setIgnoreMouseEvents?.(false);
+      void getDesktopBridge().setIgnoreMouseEvents?.(false);
     }
   }, [isCompact]);
 
@@ -749,10 +758,10 @@ export function App(): React.ReactElement {
         onToggleVoice={() => void handleToggleVoice()}
         onExpand={() => setIsCompact(false)}
         onHoverChange={(hovered) => {
-          void window.botprogracraft?.setIgnoreMouseEvents?.(!hovered);
+          void getDesktopBridge().setIgnoreMouseEvents?.(!hovered);
         }}
         onContextMenu={() => {
-          void window.botprogracraft?.showMascotContextMenu?.();
+          void getDesktopBridge().showMascotContextMenu?.();
         }}
       />
     );
@@ -827,7 +836,7 @@ export function App(): React.ReactElement {
           <button
             type="button"
             className="icon-btn"
-            onClick={() => void window.botprogracraft.toggleMinimize()}
+            onClick={() => void getDesktopBridge().toggleMinimize()}
             title="Minimize HUD"
             aria-label="Minimize HUD"
           >
@@ -853,26 +862,6 @@ export function App(): React.ReactElement {
             </button>
           );
         })}
-      </section>
-
-      <section className="hud-mascot-bar" aria-label="Estilo do Mascote">
-        <span className="hud-mascot-bar-label">Mascote</span>
-        <div className="hud-mascot-segmented" role="group" aria-label="Selecionar estilo visual do mascote">
-          {MASCOT_STYLE_OPTIONS.map((option) => {
-            const active = mascotStyle === option.id;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                className={`mascot-style-btn ${active ? 'mascot-style-btn--active' : ''}`}
-                aria-pressed={active}
-                onClick={() => handleMascotStyleChange(option.id)}
-              >
-                {option.label}
-              </button>
-            );
-          })}
-        </div>
       </section>
 
       <div className="hud-context-strip">
@@ -1294,6 +1283,33 @@ export function App(): React.ReactElement {
         <section className="config-panel" role="tabpanel" aria-label="Config">
           <div className="config-section">
             <div className="config-section-header">
+              <span className="config-section-title">Estilo do Mascote</span>
+              <span className="config-section-hint">Modo compacto</span>
+            </div>
+            <div
+              className="hud-mascot-segmented"
+              role="group"
+              aria-label="Selecionar estilo visual do mascote"
+            >
+              {MASCOT_STYLE_OPTIONS.map((option) => {
+                const active = mascotStyle === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    className={`mascot-style-btn ${active ? 'mascot-style-btn--active' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => handleMascotStyleChange(option.id)}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="config-section">
+            <div className="config-section-header">
               <span className="config-section-title">Tema do HUD</span>
               <span className="config-section-hint">Aplicado em tempo real</span>
             </div>
@@ -1576,7 +1592,7 @@ export function App(): React.ReactElement {
             <button
               type="button"
               className="pill-btn"
-              onClick={() => void window.botprogracraft.requestIdeContext()}
+              onClick={() => void getDesktopBridge().requestIdeContext()}
               disabled={!ideConnected}
               title="Sync latest context from IDE"
             >
@@ -1590,7 +1606,7 @@ export function App(): React.ReactElement {
           <div className="hud-alert hud-alert--warn">{mcpStatusMsg}</div>
         )}
 
-        {!apiKeyConfigured && (
+        {aiProvider === 'gemini-live' && !apiKeyConfigured && (
           <div className="hud-alert hud-alert--warn">
             GEMINI_API_KEY missing — add it to root .env and restart.
           </div>

@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    const noop = () => () => {};
-    (window as unknown as { botprogracraft: Record<string, unknown> }).botprogracraft = {
+test.describe('HUD with Electron bridge', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const noop = () => () => {};
+      (window as unknown as { botprogracraft: Record<string, unknown> }).botprogracraft = {
       getInitialState: async () => ({
         ideConnected: true,
         ideContext: {
@@ -138,7 +139,13 @@ test('renders all 5 tutor modes including Direto (Sem Filtro) and switches mode'
 test('toggles between expanded HUD and interactive mascot mode', async ({ page }) => {
   await page.goto('/');
 
-  const mascotGroup = page.getByRole('group', { name: 'Selecionar estilo visual do mascote' });
+  await page.getByRole('tab', { name: 'Config' }).click();
+  const configPanel = page.getByRole('tabpanel', { name: 'Config' });
+  await expect(configPanel).toBeVisible();
+
+  const mascotGroup = configPanel.getByRole('group', {
+    name: 'Selecionar estilo visual do mascote',
+  });
   await expect(mascotGroup.getByRole('button', { name: 'Robozinho' })).toBeVisible();
   await expect(mascotGroup.getByRole('button', { name: 'Pixel Art' })).toBeVisible();
   await expect(mascotGroup.getByRole('button', { name: 'Orbe IA' })).toBeVisible();
@@ -184,4 +191,29 @@ test('switches theme to Cyberpunk and adjusts HUD opacity in Config tab', async 
   await opacitySlider.fill('0.75');
   await expect(configPanel.getByText('75%')).toBeVisible();
   await expect(hudShell).toHaveAttribute('style', /--hud-opacity:\s*0\.75/);
+});
+});
+
+test('loads without errors in browser fallback mode when window.botprogracraft is absent', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      consoleErrors.push(msg.text());
+    }
+  });
+
+  await page.goto('/');
+
+  await expect(page.getByLabel('Tutor Mode')).toBeVisible();
+  await page.getByRole('tab', { name: 'Config' }).click();
+  const configPanel = page.getByRole('tabpanel', { name: 'Config' });
+  await configPanel.getByRole('button', { name: 'Emerald' }).click();
+  await expect(page.locator('.hud-shell')).toHaveAttribute('data-theme', 'emerald');
+
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });
