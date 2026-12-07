@@ -2,6 +2,8 @@
 
 import { startStdioServer } from './server';
 
+export * from './bridgeQueue';
+export * from './gitDiff';
 export * from './reportExporter';
 export * from './screenFallback';
 export * from './server';

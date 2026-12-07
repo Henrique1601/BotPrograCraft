@@ -27,7 +27,22 @@ export type LiveSessionStatus =
 /**
  * Supported AI backend providers for BotPrograCraft live tutoring.
  */
-export type AiProviderType = 'gemini-live' | 'ollama';
+export type AiProviderType = 'antigravity-mcp' | 'gemini-live' | 'ollama';
+
+/**
+ * Bidirectional bridge message queued between the Desktop HUD and Antigravity MCP.
+ */
+export interface BridgeQueueItem {
+  id: string;
+  question: string;
+  tutorMode: TutorMode;
+  ideActiveFile?: string | null;
+  hasScreenFrame: boolean;
+  createdAt: number;
+  status: 'pending' | 'answered';
+  reply?: string;
+  answeredAt?: number;
+}
 
 /**
  * Configuration for initializing or updating a Gemini Live API session.

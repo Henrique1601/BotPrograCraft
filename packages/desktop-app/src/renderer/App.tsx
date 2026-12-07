@@ -25,6 +25,7 @@ import type {
 import type { TranscriptEntry } from '../main/ipcTypes';
 import type {
   CaptureSourceSummary,
+  McpStatusInfo,
   ProgressStats,
   RecentAttempt,
   RecurringError,
@@ -233,11 +234,13 @@ export function App(): React.ReactElement {
   const [configSavedMsg, setConfigSavedMsg] = useState<string | null>(null);
   const [savingShortcuts, setSavingShortcuts] = useState(false);
 
-  // AI Provider (Gemini Live vs Ollama Local)
-  const [aiProvider, setAiProvider] = useState<AiProviderType>('gemini-live');
+  // AI Provider (Antigravity MCP vs Gemini Live vs Ollama Local)
+  const [aiProvider, setAiProvider] =
+    useState<AiProviderType>('antigravity-mcp');
   const [ollamaHealth, setOllamaHealth] = useState<OllamaHealthResult | null>(
     null,
   );
+  const [mcpStatus, setMcpStatus] = useState<McpStatusInfo | null>(null);
 
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -358,6 +361,17 @@ export function App(): React.ReactElement {
     }
   }, []);
 
+  const refreshMcpStatus = useCallback(async () => {
+    try {
+      const status = await getDesktopBridge().getMcpStatus?.();
+      if (status) {
+        setMcpStatus(status);
+      }
+    } catch {
+      // Ignore if MCP status check is unavailable.
+    }
+  }, []);
+
   useEffect(() => {
     let mounted = true;
     const bridge = getDesktopBridge();
@@ -389,6 +403,7 @@ export function App(): React.ReactElement {
 
     void refreshCaptureSources();
     void refreshOllamaHealth();
+    void refreshMcpStatus();
 
     const maybeUnsubs: Array<(() => void) | undefined> = [
       bridge.onIdeConnection(setIdeConnected),
@@ -439,6 +454,7 @@ export function App(): React.ReactElement {
   }, [
     enqueueAudio,
     refreshCaptureSources,
+    refreshMcpStatus,
     refreshOllamaHealth,
     speak,
     stopPlayback,
@@ -569,6 +585,7 @@ export function App(): React.ReactElement {
     try {
       const res = await getDesktopBridge().installAntigravityMcp();
       setMcpStatusMsg(`MCP conectado em ${res.configPath}`);
+      void refreshMcpStatus();
     } catch (err) {
       setMcpStatusMsg(
         `Erro MCP: ${err instanceof Error ? err.message : String(err)}`,
@@ -593,6 +610,8 @@ export function App(): React.ReactElement {
     await getDesktopBridge().setAiProvider(nextProvider);
     if (nextProvider === 'ollama') {
       void refreshOllamaHealth();
+    } else if (nextProvider === 'antigravity-mcp') {
+      void refreshMcpStatus();
     }
   };
 
@@ -800,10 +819,33 @@ export function App(): React.ReactElement {
               void handleProviderChange(e.target.value as AiProviderType)
             }
           >
+            <option value="antigravity-mcp">Antigravity MCP</option>
             <option value="gemini-live">Gemini Live</option>
             <option value="ollama">Ollama Local</option>
           </select>
-          {aiProvider === 'ollama' ? (
+          {aiProvider === 'antigravity-mcp' ? (
+            <>
+              <span
+                className="badge badge--subtle"
+                title="Modo gratuito via Antigravity MCP — nenhuma API key necessária"
+              >
+                Sem API Key
+              </span>
+              <span
+                className={`badge ${mcpStatus?.configured && mcpStatus?.entrypointExists ? 'badge--connected' : 'badge--connecting'}`}
+                title={
+                  mcpStatus
+                    ? `Config: ${mcpStatus.configPath} | Entrypoint: ${mcpStatus.entrypointExists ? 'OK' : 'ausente'}`
+                    : 'Verificando status do servidor MCP...'
+                }
+              >
+                <span className="badge-dot" />
+                {mcpStatus?.configured && mcpStatus?.entrypointExists
+                  ? 'MCP Conectado'
+                  : 'MCP Pendente'}
+              </span>
+            </>
+          ) : aiProvider === 'ollama' ? (
             <span
               className={`badge ${ollamaHealth?.available ? 'badge--connected' : 'badge--error'}`}
               title={
@@ -1457,6 +1499,45 @@ export function App(): React.ReactElement {
                 <span className="config-toggle-thumb" />
               </button>
             </div>
+          </div>
+
+          <div className="config-section">
+            <div className="config-section-header">
+              <span className="config-section-title">Antigravity MCP</span>
+              <span className="config-section-hint">Conexão sem API Key</span>
+            </div>
+            <div className="config-mcp-row">
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => void handleInstallMcp()}
+                title="Registrar servidor MCP no Antigravity IDE"
+              >
+                <span>Conectar MCP</span>
+              </button>
+              <span
+                className={`badge ${mcpStatus?.configured && mcpStatus?.entrypointExists ? 'badge--connected' : 'badge--connecting'}`}
+                title={
+                  mcpStatus
+                    ? `Config: ${mcpStatus.configPath}`
+                    : 'Status MCP indisponível'
+                }
+              >
+                <span className="badge-dot" />
+                {mcpStatus?.configured && mcpStatus?.entrypointExists
+                  ? 'MCP Conectado'
+                  : 'MCP Pendente'}
+              </span>
+            </div>
+            {mcpStatus && (
+              <div className="config-section-hint">
+                {mcpStatus.configured
+                  ? `Configurado em ${mcpStatus.configPath}`
+                  : 'Servidor MCP ainda não registrado no Antigravity IDE.'}
+                {!mcpStatus.entrypointExists &&
+                  ' (Build do mcp-server pendente)'}
+              </div>
+            )}
           </div>
         </section>
       )}

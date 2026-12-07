@@ -8,9 +8,23 @@ export interface McpInstallResult {
   serverEntryPath: string;
 }
 
+export interface McpStatusResult {
+  configured: boolean;
+  entrypointExists: boolean;
+  configPath: string;
+  entrypointPath: string;
+}
+
 export interface InstallMcpOptions {
   configPath?: string;
   serverEntryPath?: string;
+}
+
+function resolveDefaultMcpConfigPath(explicit?: string): string {
+  return (
+    explicit?.trim() ||
+    path.join(os.homedir(), '.gemini', 'antigravity', 'mcp_config.json')
+  );
 }
 
 function resolveMcpServerEntryPath(explicit?: string): string {
@@ -79,5 +93,43 @@ export function installAntigravityMcpConfig(
     configPath,
     backupPath,
     serverEntryPath,
+  };
+}
+
+export function checkAntigravityMcpStatus(
+  options: InstallMcpOptions = {},
+): McpStatusResult {
+  const configPath = resolveDefaultMcpConfigPath(options.configPath);
+  const entrypointPath = resolveMcpServerEntryPath(options.serverEntryPath);
+  const entrypointExists = fs.existsSync(entrypointPath);
+
+  let configured = false;
+  if (fs.existsSync(configPath)) {
+    try {
+      const raw = fs.readFileSync(configPath, 'utf8').trim();
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const servers = (parsed as Record<string, unknown>).mcpServers;
+          if (servers !== null && typeof servers === 'object' && !Array.isArray(servers)) {
+            const entry = (servers as Record<string, unknown>).botprogracraft;
+            configured =
+              entry !== null &&
+              typeof entry === 'object' &&
+              !Array.isArray(entry) &&
+              typeof (entry as Record<string, unknown>).command === 'string';
+          }
+        }
+      }
+    } catch {
+      configured = false;
+    }
+  }
+
+  return {
+    configured,
+    entrypointExists,
+    configPath,
+    entrypointPath,
   };
 }

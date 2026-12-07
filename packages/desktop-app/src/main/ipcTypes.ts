@@ -15,7 +15,7 @@ import type {
   GeneratedLogicChallenge,
   OllamaHealthResult,
 } from '@botprogracraft/ai-core';
-import type { McpInstallResult } from './mcpInstaller';
+import type { McpInstallResult, McpStatusResult } from './mcpInstaller';
 import type { CaptureSourceSummary } from './screenCapture';
 
 export interface TranscriptEntry {
@@ -119,6 +119,7 @@ export interface DesktopBridgeApi {
   ) => Promise<ExerciseFeedback>;
   runExerciseCheck: (params: ExerciseCheckParams) => Promise<ExerciseCheckResult>;
   installAntigravityMcp: () => Promise<McpInstallResult>;
+  getMcpStatus: () => Promise<McpStatusResult>;
   exportStudyReport: () => Promise<StudyReportExportResult>;
   getPreferences: () => Promise<UserPreferences>;
   updatePreferences: (partial: PartialUserPreferences) => Promise<UpdatePreferencesResult>;

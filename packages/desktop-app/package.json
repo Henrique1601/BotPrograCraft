@@ -1,6 +1,6 @@
 {
   "name": "@botprogracraft/desktop-app",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "author": "BotPrograCraft",
   "private": true,
   "description": "Electron + React floating HUD overlay for BotPrograCraft.",

@@ -5,6 +5,15 @@ All notable changes to **BotPrograCraft** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-07
+
+### Added
+- **Ponte Bidirecional Antigravity MCP (`antigravity-mcp`)**:
+  - Novo provedor padrão `antigravity-mcp` quando `GEMINI_API_KEY` não está configurada, permitindo usar o HUD sem exigir chave de API.
+  - Enfileiramento de perguntas em `<BOTPROGRACRAFT_HOME>/bridge-queue.json` (`BridgeQueueItem`) com captura de tela opcional e watcher leve (`1500ms` ativo apenas enquanto há itens `pending`) para entregar respostas (`post_tutor_reply`) em `ai:transcript` e `event:speak-text` sem duplicação.
+  - `checkAntigravityMcpStatus()` em `mcpInstaller.ts` e canal IPC `desktop:get-mcp-status` (`getMcpStatus()` na `DesktopBridgeApi`) para verificar configuração e entrypoint do servidor MCP.
+  - Ação **"Capturar + Enfileirar p/ Antigravity"** no menu de contexto do mascote (`desktop:show-mascot-menu`).
+
 ## [0.6.1] - 2026-12-01
 
 ### Fixed

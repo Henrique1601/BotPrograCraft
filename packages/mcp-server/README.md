@@ -46,3 +46,6 @@ Add the following entry to your Antigravity IDE MCP configuration (`mcp_config.j
 | `get_learning_progress` | Returns aggregate stats (`getStats()`), the 5 most recent exercise attempts (`listRecentAttempts(5)`), and the top 5 recurring errors (`getTopRecurringErrors(5)`). |
 | `run_exercise_check` | Executes JavaScript, TypeScript, or Python code against stdin/stdout test cases via `@botprogracraft/ai-core` and optionally records the attempt to `botprogracraft.db`. |
 | `export_study_report` | Generates an Obsidian-friendly Markdown study report (summary metrics, recent attempts table, and top recurring errors) and optionally saves it inside `<BOTPROGRACRAFT_HOME>/reports/`. |
+| `get_pending_questions` | Returns pending student questions from `<BOTPROGRACRAFT_HOME>/bridge-queue.json` waiting for an Antigravity tutor reply. |
+| `post_tutor_reply` | Writes an Antigravity tutor reply (`id`, `reply`) to `<BOTPROGRACRAFT_HOME>/bridge-queue.json` so the Desktop HUD can display and speak it. |
+| `get_git_diff` | Returns `git status --short` and `git diff` (or `--staged`) for the workspace with a safe character limit (default `16000` chars) and clean handling for non-Git directories. |

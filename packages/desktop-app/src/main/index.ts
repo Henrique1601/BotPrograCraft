@@ -21,6 +21,7 @@ import {
   TUTOR_MODE_INFO,
   TUTOR_MODES,
   type AiProviderType,
+  type BridgeQueueItem,
   type IdeContextPayload,
   type LiveSessionStatus,
   type MascotStyle,
@@ -61,7 +62,10 @@ import type {
   TranscriptEntry,
   UpdatePreferencesResult,
 } from './ipcTypes';
-import { installAntigravityMcpConfig } from './mcpInstaller';
+import {
+  checkAntigravityMcpStatus,
+  installAntigravityMcpConfig,
+} from './mcpInstaller';
 import { createOverlayWindow } from './overlayWindow';
 import {
   loadPreferences,
@@ -80,6 +84,8 @@ import { IdeWsServer } from './wsServer';
 loadWorkspaceEnv();
 
 const SCREEN_CAPTURE_INTERVAL_MS = 5000;
+const BRIDGE_POLL_INTERVAL_MS = 1500;
+const MAX_BRIDGE_QUEUE_ITEMS = 50;
 const WINDOW_MOVE_DEBOUNCE_MS = 250;
 const MAX_TEXT_TURN_LENGTH = 16_000;
 const MAX_AUDIO_CHUNK_BASE64_LENGTH = 512 * 1024;
@@ -94,11 +100,15 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let screenInterval: ReturnType<typeof setInterval> | null = null;
+let bridgePollTimer: ReturnType<typeof setInterval> | null = null;
 let windowMoveSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let screenShareEnabled = false;
 let currentTutorMode: TutorMode = 'socratic';
 let currentLiveStatus: LiveSessionStatus = 'disconnected';
-let currentAiProvider: AiProviderType = 'gemini-live';
+let currentAiProvider: AiProviderType = process.env.GEMINI_API_KEY?.trim()
+  ? 'gemini-live'
+  : 'antigravity-mcp';
+const deliveredBridgeReplyIds = new Set<string>();
 let currentOllamaModel =
   process.env.OLLAMA_MODEL?.trim() || DEFAULT_OLLAMA_MODEL;
 let currentPreferences: UserPreferences = {
@@ -146,6 +156,121 @@ function atomicWriteFileSync(targetPath: string, data: string | Buffer): void {
   const tmpPath = `${targetPath}.${process.pid}.tmp`;
   fs.writeFileSync(tmpPath, data);
   fs.renameSync(tmpPath, targetPath);
+}
+
+function getBridgeQueuePath(): string {
+  return path.join(getBotPrograCraftHome(), 'bridge-queue.json');
+}
+
+function readBridgeQueue(): BridgeQueueItem[] {
+  const queuePath = getBridgeQueuePath();
+  if (!fs.existsSync(queuePath)) {
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(queuePath, 'utf8').trim();
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as BridgeQueueItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeBridgeQueue(items: BridgeQueueItem[]): void {
+  const pending = items.filter((item) => item.status === 'pending');
+  const answered = items
+    .filter((item) => item.status !== 'pending')
+    .slice(-Math.max(0, MAX_BRIDGE_QUEUE_ITEMS - pending.length));
+  const bounded = [...answered, ...pending].sort(
+    (a, b) => a.createdAt - b.createdAt,
+  );
+  atomicWriteFileSync(
+    getBridgeQueuePath(),
+    JSON.stringify(bounded, null, 2) + '\n',
+  );
+}
+
+function stopBridgeQueueWatcher(): void {
+  if (bridgePollTimer) {
+    clearInterval(bridgePollTimer);
+    bridgePollTimer = null;
+  }
+}
+
+function pollBridgeQueue(): void {
+  const queue = readBridgeQueue();
+  for (const item of queue) {
+    if (
+      item.status === 'answered' &&
+      typeof item.reply === 'string' &&
+      item.reply.trim().length > 0 &&
+      !deliveredBridgeReplyIds.has(item.id)
+    ) {
+      deliveredBridgeReplyIds.add(item.id);
+      const replyText = item.reply.trim();
+      emitTranscript({
+        role: 'assistant',
+        text: replyText,
+        isFinal: true,
+        timestamp: item.answeredAt ?? Date.now(),
+      });
+      sendToRenderer('event:speak-text', replyText);
+    }
+  }
+
+  if (!queue.some((item) => item.status === 'pending')) {
+    stopBridgeQueueWatcher();
+  }
+}
+
+function startBridgeQueueWatcher(): void {
+  if (bridgePollTimer) {
+    return;
+  }
+  bridgePollTimer = setInterval(() => {
+    pollBridgeQueue();
+  }, BRIDGE_POLL_INTERVAL_MS);
+}
+
+async function enqueueAntigravityBridgeItem(
+  question: string,
+  captureFrameFirst: boolean,
+): Promise<BridgeQueueItem> {
+  if (captureFrameFirst) {
+    await captureAndBroadcastFrame();
+  }
+  persistLiveState();
+
+  const home = getBotPrograCraftHome();
+  const hasScreenFrame = Boolean(
+    contextAggregator.getLatestScreenFrame() ||
+      fs.existsSync(path.join(home, 'latest-frame.jpg')),
+  );
+
+  const item: BridgeQueueItem = {
+    id: `bridge-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    question,
+    tutorMode: currentTutorMode,
+    ideActiveFile: contextAggregator.getIdeContext()?.activeFile ?? null,
+    hasScreenFrame,
+    createdAt: Date.now(),
+    status: 'pending',
+  };
+
+  const queue = readBridgeQueue();
+  queue.push(item);
+  writeBridgeQueue(queue);
+
+  emitTranscript({
+    role: 'system',
+    text: `Enviado para a fila do Antigravity MCP (${item.id}). Aguardando resposta...`,
+    isFinal: true,
+    timestamp: Date.now(),
+  });
+
+  startBridgeQueueWatcher();
+  return item;
 }
 
 function persistLiveState(): void {
@@ -564,7 +689,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'desktop:set-ai-provider',
     (_event, provider: unknown, ollamaModel?: unknown) => {
-      if (provider !== 'gemini-live' && provider !== 'ollama') {
+      if (
+        provider !== 'antigravity-mcp' &&
+        provider !== 'gemini-live' &&
+        provider !== 'ollama'
+      ) {
         throw new Error('Invalid AI provider parameter.');
       }
       if (ollamaModel !== undefined && typeof ollamaModel !== 'string') {
@@ -574,7 +703,7 @@ function registerIpcHandlers(): void {
       if (ollamaModel && ollamaModel.trim()) {
         currentOllamaModel = ollamaModel.trim();
       }
-      if (provider === 'ollama' && liveManager.getStatus() !== 'disconnected') {
+      if (provider !== 'gemini-live' && liveManager.getStatus() !== 'disconnected') {
         liveManager.disconnect();
       }
     },
@@ -626,6 +755,11 @@ function registerIpcHandlers(): void {
       isFinal: true,
       timestamp: Date.now(),
     });
+
+    if (currentAiProvider === 'antigravity-mcp') {
+      await enqueueAntigravityBridgeItem(trimmed, screenShareEnabled);
+      return;
+    }
 
     if (currentAiProvider === 'ollama') {
       try {
@@ -924,6 +1058,10 @@ function registerIpcHandlers(): void {
     return installAntigravityMcpConfig();
   });
 
+  ipcMain.handle('desktop:get-mcp-status', () => {
+    return checkAntigravityMcpStatus();
+  });
+
   ipcMain.handle(
     'desktop:export-study-report',
     (): StudyReportExportResult => {
@@ -1088,6 +1226,20 @@ function registerIpcHandlers(): void {
         label: 'Capturar Tela Agora',
         click: () => {
           void captureAndBroadcastFrame();
+        },
+      },
+      {
+        label: 'Capturar + Enfileirar p/ Antigravity',
+        click: () => {
+          const prompt =
+            'Analise minha tela atual e o contexto da IDE para me ajudar.';
+          emitTranscript({
+            role: 'user',
+            text: prompt,
+            isFinal: true,
+            timestamp: Date.now(),
+          });
+          void enqueueAntigravityBridgeItem(prompt, true);
         },
       },
       {
@@ -1295,6 +1447,7 @@ app.on('will-quit', () => {
   flushWindowPosition();
   globalShortcut.unregisterAll();
   stopScreenCaptureLoop();
+  stopBridgeQueueWatcher();
   liveManager.disconnect();
   wsServer.stop();
   tray?.destroy();

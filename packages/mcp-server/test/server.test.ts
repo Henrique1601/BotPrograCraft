@@ -1,10 +1,12 @@
 import * as assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { enqueueQuestion, readBridgeQueue } from '../src/bridgeQueue';
 import { saveStudyReportToFile } from '../src/reportExporter';
 import { captureWindowsScreenJpeg } from '../src/screenFallback';
 import { createBotPrograCraftMcpServer, type CreateMcpServerOptions } from '../src/server';
@@ -77,17 +79,20 @@ describe('@botprogracraft/mcp-server', () => {
     assert.equal(readLatestFrame(), null);
   });
 
-  it('exposes all 7 MCP tools', async () => {
+  it('exposes all 10 MCP tools', async () => {
     const { client, close } = await createConnectedClient();
     try {
       const result = await client.listTools();
       const names = result.tools.map((t) => t.name).sort();
       assert.deepEqual(names, [
         'export_study_report',
+        'get_git_diff',
         'get_learning_progress',
         'get_live_ide_context',
         'get_live_screen',
+        'get_pending_questions',
         'get_tutor_prompt',
+        'post_tutor_reply',
         'record_exercise_attempt',
         'run_exercise_check',
       ]);
@@ -465,6 +470,180 @@ describe('@botprogracraft/mcp-server', () => {
       assert.equal(fs.readFileSync(saveJson.savedPath, 'utf8'), saveJson.markdown);
     } finally {
       await close();
+    }
+  });
+
+  it('get_pending_questions and post_tutor_reply manage bridge-queue.json atomically', async () => {
+    const { client, close } = await createConnectedClient();
+    try {
+      const emptyRes = await client.callTool({ name: 'get_pending_questions', arguments: {} });
+      const emptyJson = JSON.parse(
+        (getToolContent(emptyRes)[0] as { type: 'text'; text: string }).text,
+      ) as { count: number; questions: unknown[] };
+      assert.equal(emptyJson.count, 0);
+      assert.deepEqual(emptyJson.questions, []);
+
+      enqueueQuestion(tempHome, {
+        id: 'q-1',
+        question: 'Why does my loop run forever?',
+        tutorMode: 'socratic',
+        ideActiveFile: 'src/loop.ts',
+        hasScreenFrame: true,
+        createdAt: 1700000100000,
+        status: 'pending',
+      });
+      enqueueQuestion(tempHome, {
+        id: 'q-2',
+        question: 'Already answered question',
+        tutorMode: 'direct',
+        ideActiveFile: null,
+        hasScreenFrame: false,
+        createdAt: 1700000101000,
+        status: 'answered',
+        reply: 'Done',
+        answeredAt: 1700000102000,
+      });
+
+      const pendingRes = await client.callTool({ name: 'get_pending_questions', arguments: {} });
+      const pendingJson = JSON.parse(
+        (getToolContent(pendingRes)[0] as { type: 'text'; text: string }).text,
+      ) as { count: number; questions: Array<{ id: string; question: string; status: string }> };
+
+      assert.equal(pendingJson.count, 1);
+      assert.equal(pendingJson.questions[0].id, 'q-1');
+      assert.equal(pendingJson.questions[0].status, 'pending');
+
+      const missingReplyRes = await client.callTool({
+        name: 'post_tutor_reply',
+        arguments: { id: 'non-existent', reply: 'Check your base case.' },
+      });
+      const missingReplyJson = JSON.parse(
+        (getToolContent(missingReplyRes)[0] as { type: 'text'; text: string }).text,
+      ) as { updated: boolean; id: string };
+      assert.equal(missingReplyJson.updated, false);
+      assert.equal(missingReplyJson.id, 'non-existent');
+
+      const replyRes = await client.callTool({
+        name: 'post_tutor_reply',
+        arguments: {
+          id: 'q-1',
+          reply: 'Check how your loop counter changes on each iteration.',
+        },
+      });
+      const replyJson = JSON.parse(
+        (getToolContent(replyRes)[0] as { type: 'text'; text: string }).text,
+      ) as {
+        updated: boolean;
+        item: { id: string; status: string; reply: string; answeredAt: number };
+      };
+      assert.equal(replyJson.updated, true);
+      assert.equal(replyJson.item.id, 'q-1');
+      assert.equal(replyJson.item.status, 'answered');
+      assert.equal(
+        replyJson.item.reply,
+        'Check how your loop counter changes on each iteration.',
+      );
+      assert.equal(typeof replyJson.item.answeredAt, 'number');
+
+      const afterPendingRes = await client.callTool({
+        name: 'get_pending_questions',
+        arguments: {},
+      });
+      const afterPendingJson = JSON.parse(
+        (getToolContent(afterPendingRes)[0] as { type: 'text'; text: string }).text,
+      ) as { count: number };
+      assert.equal(afterPendingJson.count, 0);
+
+      const fullQueue = readBridgeQueue(tempHome);
+      assert.equal(fullQueue.length, 2);
+      assert.equal(fullQueue[0].status, 'answered');
+    } finally {
+      await close();
+    }
+  });
+
+  it('get_git_diff returns status and diff for git repos and handles non-git directories', async () => {
+    const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'botprogracraft-nongit-'));
+    const gitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'botprogracraft-git-'));
+
+    try {
+      execFileSync('git', ['init'], { cwd: gitDir, stdio: 'ignore' });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], {
+        cwd: gitDir,
+        stdio: 'ignore',
+      });
+      execFileSync('git', ['config', 'user.name', 'Test User'], {
+        cwd: gitDir,
+        stdio: 'ignore',
+      });
+
+      const filePath = path.join(gitDir, 'hello.ts');
+      fs.writeFileSync(filePath, 'export const a = 1;\n', 'utf8');
+      execFileSync('git', ['add', 'hello.ts'], { cwd: gitDir, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: gitDir, stdio: 'ignore' });
+
+      fs.writeFileSync(filePath, 'export const a = 2;\nexport const b = 3;\n', 'utf8');
+
+      const { client, close } = await createConnectedClient();
+      try {
+        const nonGitRes = await client.callTool({
+          name: 'get_git_diff',
+          arguments: { workspacePath: nonGitDir },
+        });
+        const nonGitJson = JSON.parse(
+          (getToolContent(nonGitRes)[0] as { type: 'text'; text: string }).text,
+        ) as { isGitRepo: boolean; error?: string };
+        assert.equal(nonGitJson.isGitRepo, false);
+        assert.ok(nonGitJson.error);
+
+        const unstagedRes = await client.callTool({
+          name: 'get_git_diff',
+          arguments: { workspacePath: gitDir },
+        });
+        const unstagedJson = JSON.parse(
+          (getToolContent(unstagedRes)[0] as { type: 'text'; text: string }).text,
+        ) as {
+          isGitRepo: boolean;
+          stagedOnly: boolean;
+          status: string;
+          diff: string;
+          truncated: boolean;
+        };
+        assert.equal(unstagedJson.isGitRepo, true);
+        assert.equal(unstagedJson.stagedOnly, false);
+        assert.match(unstagedJson.status, /M\s+hello\.ts/);
+        assert.match(unstagedJson.diff, /\+export const a = 2;/);
+        assert.equal(unstagedJson.truncated, false);
+
+        const truncatedRes = await client.callTool({
+          name: 'get_git_diff',
+          arguments: { workspacePath: gitDir, maxChars: 100 },
+        });
+        const truncatedJson = JSON.parse(
+          (getToolContent(truncatedRes)[0] as { type: 'text'; text: string }).text,
+        ) as { diff: string; truncated: boolean; totalChars: number };
+        if (truncatedJson.totalChars > 100) {
+          assert.equal(truncatedJson.truncated, true);
+          assert.equal(truncatedJson.diff.length, 100);
+        }
+
+        execFileSync('git', ['add', 'hello.ts'], { cwd: gitDir, stdio: 'ignore' });
+        const stagedRes = await client.callTool({
+          name: 'get_git_diff',
+          arguments: { workspacePath: gitDir, stagedOnly: true },
+        });
+        const stagedJson = JSON.parse(
+          (getToolContent(stagedRes)[0] as { type: 'text'; text: string }).text,
+        ) as { isGitRepo: boolean; stagedOnly: boolean; diff: string };
+        assert.equal(stagedJson.isGitRepo, true);
+        assert.equal(stagedJson.stagedOnly, true);
+        assert.match(stagedJson.diff, /\+export const b = 3;/);
+      } finally {
+        await close();
+      }
+    } finally {
+      fs.rmSync(nonGitDir, { recursive: true, force: true });
+      fs.rmSync(gitDir, { recursive: true, force: true });
     }
   });
 });

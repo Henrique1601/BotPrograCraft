@@ -72,6 +72,12 @@ test.describe('HUD with Electron bridge', () => {
         backupPath: null,
         serverEntryPath: 'C:/mock/packages/mcp-server/dist/index.js',
       }),
+      getMcpStatus: async () => ({
+        configured: true,
+        entrypointExists: true,
+        configPath: 'C:/mock/.gemini/antigravity/mcp_config.json',
+        entrypointPath: 'C:/mock/packages/mcp-server/dist/index.js',
+      }),
       exportStudyReport: async () => ({
         markdown: '# Study Report',
         savedPath: 'C:/mock/.botprogracraft/reports/report.md',
@@ -216,4 +222,50 @@ test('loads without errors in browser fallback mode when window.botprogracraft i
 
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test('supports Antigravity MCP provider without API key warning and shows MCP status in Config', async ({
+  page,
+}) => {
+  await page.goto('/');
+
+  const providerSelect = page.getByLabel('Provedor de IA');
+  await expect(providerSelect).toBeVisible();
+  await expect(
+    providerSelect.locator('option', { hasText: 'Antigravity MCP' }),
+  ).toHaveCount(1);
+  await expect(
+    providerSelect.locator('option', { hasText: 'Gemini Live' }),
+  ).toHaveCount(1);
+  await expect(
+    providerSelect.locator('option', { hasText: 'Ollama Local' }),
+  ).toHaveCount(1);
+
+  // Initially defaults to Antigravity MCP without API key warning
+  await expect(providerSelect).toHaveValue('antigravity-mcp');
+  await expect(page.getByText('Sem API Key')).toBeVisible();
+  await expect(
+    page.getByText('GEMINI_API_KEY missing — add it to root .env and restart.'),
+  ).toBeHidden();
+
+  // Switch to Gemini Live without API key shows the warning
+  await providerSelect.selectOption('gemini-live');
+  await expect(
+    page.getByText('GEMINI_API_KEY missing — add it to root .env and restart.'),
+  ).toBeVisible();
+
+  // Switch back to Antigravity MCP
+  await providerSelect.selectOption('antigravity-mcp');
+  await expect(providerSelect).toHaveValue('antigravity-mcp');
+  await expect(page.getByText('Sem API Key')).toBeVisible();
+  await expect(
+    page.getByText('GEMINI_API_KEY missing — add it to root .env and restart.'),
+  ).toBeHidden();
+
+  // Check Config tab MCP status next to Conectar MCP
+  await page.getByRole('tab', { name: 'Config' }).click();
+  const configPanel = page.getByRole('tabpanel', { name: 'Config' });
+  await expect(
+    configPanel.getByRole('button', { name: 'Conectar MCP' }),
+  ).toBeVisible();
 });

@@ -13,6 +13,13 @@ export type RecentAttempt = RecentAttemptSummary;
 export type RecurringError = RecurringErrorSummary;
 export type { CaptureSourceSummary, ScreenFramePreview };
 
+export interface McpStatusInfo {
+  configured: boolean;
+  entrypointExists: boolean;
+  configPath: string;
+  entrypointPath: string;
+}
+
 export interface PreferencesUpdateResponse {
   preferences?: UserPreferences;
   shortcutErrors?: Partial<Record<keyof ShortcutConfig, string>>;
@@ -22,6 +29,7 @@ export interface PreferencesUpdateResponse {
 }
 
 export interface RendererDesktopBridgeApi extends DesktopBridgeApi {
+  getMcpStatus?: () => Promise<McpStatusInfo>;
   setIgnoreMouseEvents?: (ignore: boolean) => Promise<void>;
   getPreferences?: () => Promise<UserPreferences>;
   updatePreferences?: (

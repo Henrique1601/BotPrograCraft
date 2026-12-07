@@ -68,6 +68,8 @@ const api: DesktopBridgeApi = {
     ipcRenderer.invoke('desktop:run-exercise-check', params),
   installAntigravityMcp: () =>
     ipcRenderer.invoke('desktop:install-antigravity-mcp'),
+  getMcpStatus: () =>
+    ipcRenderer.invoke('desktop:get-mcp-status'),
   exportStudyReport: () =>
     ipcRenderer.invoke('desktop:export-study-report'),
   getPreferences: () =>

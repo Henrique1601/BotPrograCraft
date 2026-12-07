@@ -7,7 +7,7 @@ import type {
   PartialUserPreferences,
   UpdatePreferencesResult,
 } from '../main/ipcTypes';
-import type { RendererDesktopBridgeApi } from './global';
+import type { McpStatusInfo, RendererDesktopBridgeApi } from './global';
 
 const PREFERENCES_STORAGE_KEY = 'botprogracraft.preview.preferences';
 const noopUnsubscribe = (): (() => void) => () => {};
@@ -66,7 +66,7 @@ const fallbackBridge: RendererDesktopBridgeApi = {
     latestFrame: null,
     apiKeyConfigured: false,
     selectedCaptureSourceId: null,
-    aiProvider: 'gemini-live',
+    aiProvider: 'antigravity-mcp',
     ollamaModel: 'llama3.2',
     preferences: readStoredPreferences(),
     autoStartSupported: false,
@@ -109,6 +109,12 @@ const fallbackBridge: RendererDesktopBridgeApi = {
   installAntigravityMcp: async () => {
     throw createElectronOnlyError('Instalação automática do MCP');
   },
+  getMcpStatus: async (): Promise<McpStatusInfo> => ({
+    configured: false,
+    entrypointExists: false,
+    configPath: '~/.gemini/antigravity/mcp_config.json',
+    entrypointPath: 'packages/mcp-server/dist/index.js',
+  }),
   exportStudyReport: async () => {
     throw createElectronOnlyError('Exportação de relatório');
   },

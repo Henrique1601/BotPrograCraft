@@ -6,6 +6,8 @@ const ai_core_1 = require("@botprogracraft/ai-core");
 const mcp_js_1 = require("@modelcontextprotocol/sdk/server/mcp.js");
 const stdio_js_1 = require("@modelcontextprotocol/sdk/server/stdio.js");
 const zod_1 = require("zod");
+const bridgeQueue_1 = require("./bridgeQueue");
+const gitDiff_1 = require("./gitDiff");
 const reportExporter_1 = require("./reportExporter");
 const screenFallback_1 = require("./screenFallback");
 const stateReader_1 = require("./stateReader");
@@ -85,13 +87,35 @@ const ExportStudyReportInputSchema = zod_1.z.object({
         .optional()
         .describe('Maximum number of recent attempts and recurring errors to include (default 10)'),
 });
+const PostTutorReplyInputSchema = zod_1.z.object({
+    id: zod_1.z.string().min(1).describe('ID of the pending question in bridge-queue.json'),
+    reply: zod_1.z.string().min(1).describe('Tutor reply text to display and speak on the Desktop HUD'),
+});
+const GetGitDiffInputSchema = zod_1.z.object({
+    workspacePath: zod_1.z
+        .string()
+        .min(1)
+        .optional()
+        .describe('Optional path to the Git workspace directory (defaults to current working directory)'),
+    stagedOnly: zod_1.z
+        .boolean()
+        .optional()
+        .describe('When true, runs git diff --staged instead of unstaged git diff'),
+    maxChars: zod_1.z
+        .number()
+        .int()
+        .min(100)
+        .max(100_000)
+        .optional()
+        .describe('Maximum number of characters to return for git diff (default 16000)'),
+});
 /**
- * Creates and configures the BotPrograCraft MCP server with all 7 tools.
+ * Creates and configures the BotPrograCraft MCP server with all 10 tools.
  */
 function createBotPrograCraftMcpServer(options = {}) {
     const server = new mcp_js_1.McpServer({
         name: 'botprogracraft',
-        version: '0.4.0',
+        version: '0.7.0',
     });
     const captureScreenFallback = options.captureScreenFallback ?? ((homeDir) => (0, screenFallback_1.captureWindowsScreenJpeg)({ homeDir }));
     server.registerTool('get_live_ide_context', {
@@ -329,6 +353,78 @@ function createBotPrograCraftMcpServer(options = {}) {
         finally {
             repo.close();
         }
+    });
+    server.registerTool('get_pending_questions', {
+        title: 'Get Pending Questions',
+        description: 'Returns pending student questions from <BOTPROGRACRAFT_HOME>/bridge-queue.json waiting for an Antigravity tutor reply.',
+    }, async () => {
+        const home = (0, stateReader_1.getBotPrograCraftHome)(options.homeDir);
+        const questions = (0, bridgeQueue_1.getPendingQuestions)(home);
+        return {
+            content: [
+                {
+                    type: 'text',
+                    text: JSON.stringify({
+                        count: questions.length,
+                        questions,
+                    }, null, 2),
+                },
+            ],
+        };
+    });
+    server.registerTool('post_tutor_reply', {
+        title: 'Post Tutor Reply',
+        description: 'Writes an Antigravity tutor reply for a queued question ID in <BOTPROGRACRAFT_HOME>/bridge-queue.json so the Desktop HUD can display and speak it.',
+        inputSchema: PostTutorReplyInputSchema,
+    }, async (args) => {
+        const parsed = PostTutorReplyInputSchema.parse(args);
+        const home = (0, stateReader_1.getBotPrograCraftHome)(options.homeDir);
+        const updated = (0, bridgeQueue_1.postTutorReply)(home, parsed.id, parsed.reply);
+        if (!updated) {
+            return {
+                content: [
+                    {
+                        type: 'text',
+                        text: JSON.stringify({
+                            updated: false,
+                            id: parsed.id,
+                            message: 'Question ID not found in bridge queue.',
+                        }, null, 2),
+                    },
+                ],
+            };
+        }
+        return {
+            content: [
+                {
+                    type: 'text',
+                    text: JSON.stringify({
+                        updated: true,
+                        item: updated,
+                    }, null, 2),
+                },
+            ],
+        };
+    });
+    server.registerTool('get_git_diff', {
+        title: 'Get Git Diff',
+        description: 'Returns git status --short and git diff (or --staged) for the workspace with a safe character limit.',
+        inputSchema: GetGitDiffInputSchema,
+    }, async (args) => {
+        const parsed = GetGitDiffInputSchema.parse(args ?? {});
+        const result = await (0, gitDiff_1.getGitDiff)({
+            workspacePath: parsed.workspacePath,
+            stagedOnly: parsed.stagedOnly,
+            maxChars: parsed.maxChars,
+        });
+        return {
+            content: [
+                {
+                    type: 'text',
+                    text: JSON.stringify(result, null, 2),
+                },
+            ],
+        };
     });
     return server;
 }
